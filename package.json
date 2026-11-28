@@ -1,0 +1,15 @@
+{
+  "name": "bebesuivi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Suivi local de l’alimentation et du sommeil, en français, sans dépendance à l’exécution.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/domain.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "check": "node --check src/app.js && node --check src/domain.js && node --check src/storage.js && node --check src/sensors.js && node --check sw.js"
+  },
+  "engines": { "node": ">=20" },
+  "devDependencies": { "playwright": "1.62.1" }
+}

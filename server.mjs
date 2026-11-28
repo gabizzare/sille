@@ -1,0 +1,10 @@
+import { createServer } from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const root=fileURLToPath(new URL('.',import.meta.url));
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.json':'application/json','.md':'text/plain; charset=utf-8'};
+const port=Number(process.env.PORT??4173),host=process.env.HOST??'127.0.0.1';
+const server=createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');let requested=decodeURIComponent(url.pathname);if(requested.endsWith('/'))requested+='index.html';const file=path.resolve(root,'.'+requested);if(!file.startsWith(root)||requested.includes('/.')){res.writeHead(403);res.end('Accès refusé');return;}if(!(await stat(file)).isFile())throw new Error('not found');res.writeHead(200,{'Content-Type':types[path.extname(file)]??'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), geolocation=(self), microphone=(self)','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"});res.end(await readFile(file));}catch{res.writeHead(404);res.end('Fichier introuvable');}});
+server.listen(port,host,()=>console.log(`BébéSuivi : http://${host}:${port}`));
+server.on('error',error=>{console.error(error.message);process.exitCode=1;});
