@@ -1,4 +1,4 @@
-# BébéSuivi — première version fonctionnelle
+# BébéSuivi — suivi des tétées, des biberons et du sommeil
 
 Application en français pour noter les tétées, les biberons et le sommeil. PWA locale, sans compte, sans serveur de données, sans télémétrie. Les données réelles commencent avec un journal vide. La démonstration dispose de son propre espace de stockage.
 
@@ -39,13 +39,15 @@ L’interface d’installation dépend du système et du navigateur. L’install
 
 ## Au quotidien
 
-- **Tétée :** START sauvegarde immédiatement l’heure de début. STOP termine et sauvegarde sans formulaire. Le choix du sein et les observations sont facultatifs. Un côté non confirmé reste inconnu. Pause/Reprendre et les boutons gauche/droit conservent les temps actifs par côté.
+- **Tétée :** START sauvegarde immédiatement l’heure de début. STOP termine et sauvegarde sans formulaire. L’écran « Tétée enregistrée » permet ensuite d’ajouter des pastilles, un complément ou des notes. Le choix du sein et les observations sont facultatifs. Un côté non confirmé reste inconnu. Pause/Reprendre et les boutons gauche/droit conservent les temps actifs par côté.
 - **Écran fermé ou verrouillé :** le navigateur peut suspendre le code. Le temps est recalculé à la réouverture depuis les timestamps sauvegardés, pauses exclues. La sauvegarde doit avoir été confirmée avant la fermeture. Un changement manuel d’horloge pendant une activité peut nécessiter une correction.
 - **Biberon :** renseigner le proposé et le restant pour calculer le volume bu. Un champ vide reste inconnu. Saisir explicitement `0` si rien ne reste. Le type de lait est facultatif. Aucun volume n’est extrapolé depuis une tétée.
 - **Complément :** choisir le repas dans le formulaire, ou utiliser « + Complément » après une tétée. La routine peut préremplir un repas récent : le regroupement reste visible et modifiable. Les repas sont numérotés par jour, selon le premier événement du groupe. Un repas traversant minuit garde son jour de début.
 - **Sommeil :** démarrer au coucher et arrêter au réveil. Choisir un lieu ou laisser inconnu. Qualité, observations et nombre de réveils se précisent ensuite dans le journal.
 - **Correction :** toucher une ligne du journal. Les heures, temps actifs, volumes, repas, notes et observations sont modifiables. Pour une tétée passée, les durées sont saisies en secondes par côté ; le reliquat entre début et fin compte comme pause. Le journal permet aussi d’ajouter et de supprimer un événement. Les activités de même type qui se chevauchent sont refusées dans l’éditeur pour éviter un double comptage.
 - **Démonstration :** Réglages → Explorer la démonstration. Les exemples portent une bannière persistante et ne sont jamais fusionnés avec le journal réel. Les sauvegardes fictives ne peuvent pas être restaurées dans l’espace réel.
+
+Le raccourci **Routines** ouvre les automatismes. Les exports, la localisation et le microphone se trouvent dans **Réglages → Confidentialité**.
 
 Les 8 lieux initiaux sont : lit bébé, berceau, lit cododo, dans les bras, porte-bébé, poussette, siège auto (transport), autre lieu. Ils servent à décrire des observations. Ils ne constituent pas des recommandations de couchage. On peut ajouter, renommer ou retirer les lieux et les pastilles. Les anciens événements gardent leur libellé historique.
 
@@ -73,7 +75,7 @@ Les deux capteurs sont **désactivés par défaut** et nécessitent le consentem
 
 ## Sauvegarder et restaurer
 
-Réglages → Sauvegarde JSON ou Export CSV.
+Dans Réglages → Confidentialité, choisir Sauvegarde JSON ou Export CSV.
 
 - **JSON :** sauvegarde complète de l’espace courant, chronos ouverts et réglages compris. Les lieux habituels arrondis sont inclus ; protéger le fichier. La restauration nécessite une confirmation explicite et remplace cet espace. Elle réinitialise les consentements des capteurs à désactivé.
 - **CSV :** activités terminées, timestamps ISO UTC, identifiants et numéros de repas, durées actives/par côté, volumes, observations et notes. Séparateur point-virgule, UTF-8 avec BOM, cellules protégées contre les formules de tableur. Les valeurs inconnues restent vides.
@@ -131,6 +133,10 @@ Servir les fichiers sous HTTPS avec les bons types MIME : `text/javascript` pour
 
 À chaque nouvelle version du code, augmenter `CACHE` dans `sw.js`. Le nouveau service worker attend la fermeture de tous les onglets de l’application avant de remplacer la version précédente ; il ne force pas un rechargement pendant un chrono. Les données IndexedDB restent indépendantes du cache. La première ouverture hors connexion n’est pas possible sans un premier chargement complet en ligne.
 
+## Interface
+
+Les deux maquettes ont guidé la palette lavande, les cartes pastel, le cadran de tétée, la confirmation et la navigation mobile. Les indicateurs affichent les données du journal. Les écrans utilisent les fonctions de la PWA, avec un accès aux réglages et au mode sombre.
+
 ## Limites et prochaines étapes
 
 - Pas de synchronisation familiale, compte, chiffrement applicatif du stockage local, serveur ou sauvegarde automatique distante. Ne pas ouvrir deux copies sur deux appareils en espérant une fusion.
@@ -139,6 +145,6 @@ Servir les fichiers sous HTTPS avec les bons types MIME : `text/javascript` pour
 - Pas de statistique causale, ajustement sur l’âge ou recommandation médicale. Les tableaux croisés sont descriptifs.
 - L’édition manuelle de durées par sein peut reconstruire des segments consécutifs : si les durées ou l’amplitude sont changées, l’ordre précis des alternances et des pauses initiales n’est pas préservé. Les segments sont conservés si l’on modifie seulement une note ou décale l’activité sans modifier sa durée.
 - Vérifier sur les appareils réels avant un usage régulier : stockage en PWA iOS, installation Android/iOS, verrouillage prolongé, autorisations GPS/micro et gestion de l’espace disque. Ces comportements dépendent du navigateur.
-- Le JPEG `maquette_bebesuivi.jpg` de la conversation source n’était pas récupérable depuis la référence. Les descriptions disponibles et la palette START/STOP ont guidé cette interface ; une conformité visuelle pixel à pixel aux deux maquettes ne peut pas être garantie sans les fichiers source.
+
 
 Voir [l’architecture et la trajectoire de synchronisation](docs/ARCHITECTURE.md). Documentation technique consultée : [IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API), [installation PWA](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable), [autorisation microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).

@@ -1,5 +1,5 @@
 // Increment with every release that changes shell files. Never cache personal exports or sensor results.
-const CACHE='bebesuivi-shell-v1.0.0-release1';
+const CACHE='bebesuivi-shell-v1.1.0';
 const SHELL=['./','./index.html','./styles.css','./src/app.js','./src/domain.js','./src/storage.js','./src/sensors.js','./manifest.webmanifest','./icons/icon.svg','./icons/icon-192.png','./icons/icon-512.png','./icons/maskable-512.png','./icons/apple-touch-icon.png'];
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)));});
 // A new worker waits for all app tabs to close, avoiding mixed-version sessions during an activity.

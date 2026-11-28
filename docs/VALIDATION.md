@@ -2,7 +2,7 @@
 
 Validation effectuée le **28 novembre 2026**, sur macOS, avec Node.js 24.22.3 et Chrome 158.0.8127.38 piloté par Playwright 1.62.1. Le navigateur utilise un profil temporaire isolé, ensuite supprimé. Les tests n’ont pas enregistré de données dans un profil personnel.
 
-**Résultat : 23 tests métier et 23 contrôles d’intégration réussis**, plus les contrôles de syntaxe JavaScript et du lanceur zsh. Aucun échec restant sur ces suites. Les captures ont été ouvertes et inspectées.
+**Résultat : 23 tests métier et 25 contrôles d’intégration réussis**, plus les contrôles de syntaxe JavaScript et du lanceur zsh. Aucun échec restant sur ces suites. Les captures ont été ouvertes et inspectées.
 
 ## Moteur métier — 23 tests réussis
 
@@ -34,7 +34,7 @@ Commande : `npm test`. Les tests fixent le fuseau à `Europe/Brussels` pour les 
 | Chevauchements | Refus des doublons temporels du même type dans l’éditeur |
 | Complément tardif | Un repas non achevé avant le sommeil est exclu du croisement |
 
-## Navigateur — 23 contrôles réussis
+## Navigateur — 25 contrôles réussis
 
 Commande : `npm run test:browser`, avec `npm start` dans un autre terminal. Chrome doit être installé ; les instructions pour Chromium sont dans le README.
 
@@ -62,6 +62,8 @@ Commande : `npm run test:browser`, avec `npm start` dans un autre terminal. Chro
 22. Écriture IndexedDB refusée par une exception injectée, erreur affichée sans fausse activité sauvegardée ; nouvelle tentative réussie après rétablissement.
 23. Aucune erreur JavaScript non gérée pendant le scénario. L’erreur d’écriture injectée est gérée et attendue.
 
+Deux contrôles supplémentaires vérifient le récapitulatif après STOP et le raccourci mobile vers les automatismes. Les contrôles des statistiques couvrent aussi le changement d’indicateur et la répartition du sommeil par lieu.
+
 Les captures de la suite sont dans `captures/` : accueil réel initial vide sur ordinateur et mobile, statistiques fictives explicitement étiquetées, accueil sombre avec données techniques de test. Ce sont des captures de l’application fonctionnelle, pas les maquettes de la conversation. Les valeurs des tests sont synthétiques.
 
 ## Ce que ces contrôles ne prouvent pas
@@ -78,7 +80,6 @@ Les captures de la suite sont dans `captures/` : accueil réel initial vide sur 
 | Stockage à long terme | Pas de garantie de rétention ni de charge sur plusieurs années ; exports réguliers nécessaires |
 | Changement manuel d’horloge | Retour en arrière testé ; saut vers l’avant après fermeture non détectable de façon fiable |
 | Synchronisation familiale | Absente, volontairement non simulée ; architecture future documentée |
-| Conformité pixel à pixel aux JPEG | Non vérifiable : fichier initial non récupérable dans la conversation liée, aucun fichier visuel récent joint récupérable |
 
 ## Vérifications recommandées avant usage régulier sur téléphone
 
