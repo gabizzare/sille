@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#7546ae">
-  <meta name="description" content="Les tétées, les biberons et le sommeil de bébé, tout simplement. Vos données restent sur cet appareil.">
+  <meta name="description" content="Les tétées, les biberons et le sommeil de bébé dans un journal privé synchronisé avec votre compte.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="BébéSuivi">
@@ -19,7 +19,9 @@
   <div id="app"><main class="loading"><div class="brand-mark">b</div><p>Ouverture de votre journal…</p></main></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="modal" aria-labelledby="dialog-title"></dialog>
-  <noscript>BébéSuivi a besoin de JavaScript pour enregistrer vos activités sur cet appareil.</noscript>
+  <aside id="support-panel" class="support-panel" aria-labelledby="support-title" hidden></aside>
+  <button type="button" id="feedback-resume" class="feedback-resume" hidden></button>
+  <noscript>BébéSuivi a besoin de JavaScript pour ouvrir votre journal.</noscript>
   <script type="module" src="./src/app.js"></script>
 </body>
 </html>

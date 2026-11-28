@@ -1,10 +1,15 @@
 import * as D from './domain.js';
 import { LocalRepository } from './storage.js';
 import { currentPosition, recognizePlace, measureSound } from './sensors.js';
+import { accountGate } from './accounts.js';
+import { createFeedbackPanel } from './feedback.js';
+import { createJournalSync } from './journal-sync.js';
+import { withDeviceSettings } from './journal-data.js';
 
 const root=document.querySelector('#app'),modal=document.querySelector('#modal');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',journal:'M5 3h13a1 1 0 0 1 1 1v17H6a3 3 0 0 1 0-6h13M7 3v12M10 7h5M10 10h5',stats:'M4 20V10m8 10V4m8 16v-7',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1Z',nursing:'M13 8c2-1 2-4 0-5-2-2-5 0-5 2s-1 3-2 4c-2 2-3 5-2 8 0 3 4 4 7 2 2 2 6 2 8-1 3-4-1-8-4-6l-2 2-3-3',bottle:'M9 3h6v4l2 3v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V10l2-3Zm0 4h6m-4 7h5m-5 3h5',sleep:'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',arrow:'M5 12h14m-5-5 5 5-5 5',chevron:'m9 5 7 7-7 7',plus:'M12 5v14M5 12h14',check:'m5 12 4 4L19 6',close:'m6 6 12 12M6 18 18 6',sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',pin:'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 0 1 14 0Zm-7-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6',shield:'m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',edit:'m15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z',play:'m9 5 11 7-11 7Z',pause:'M8 5v14M16 5v14',stop:'M6 6h12v12H6Z',mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-4 0h8',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v6l4 2',leaf:'M20 4C7 1 1 11 8 17c6 6 14-2 12-13ZM5 21 16 9',sparkles:'M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7ZM5 3v4M3 5h4',switch:'M3 7h16m-4-4 4 4-4 4M21 17H5m4-4-4 4 4 4',rest:'M3 19V8m18 11v-6a2 2 0 0 0-2-2h-7v5m-9 0h18M7 11a2 2 0 1 0 0 .01',bolt:'m13 2-8 12h6l-1 8 9-12h-6Z',smile:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 10h.01M16 10h.01M8 15c2 3 6 3 8 0',heart:'M20 9c0 5-8 10-8 10S4 14 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1Z',back:'m15 5-7 7 7 7'};
+icons.bell='M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9M10 21h4';
 const icon=(name,cls='')=>`<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name]??icons.leaf}"/></svg>`;
 const time=t=>new Intl.DateTimeFormat('fr-BE',{hour:'2-digit',minute:'2-digit'}).format(t);
 const dateLabel=t=>new Intl.DateTimeFormat('fr-BE',{weekday:'long',day:'numeric',month:'long'}).format(t);
@@ -19,12 +24,27 @@ let state=D.initialState(),mode='real',view=location.hash.slice(1)||'accueil',bu
 let period='week',anchor=D.dayKey(Date.now()),dimension='place',metric='duration',journalDate='',journalKind='all',installPrompt=null,toastTimer,soundBusy=false;
 let storageReady=false,offlineReady=false;
 let settingsTab='general', trend='sleep';
-let writeQueue=Promise.resolve();
-const repo=new LocalRepository(async()=>{if(!busy){state=await repo.read(mode);render();}});
-try{mode=localStorage.getItem('bebesuivi-mode')==='demo'?'demo':'real';}catch{}
+let writeQueue=Promise.resolve(),repo=null,legacyJournalAvailable=false;
+let sync=null,syncStatus='saving',syncIssue='',inspection=null;
+const gate=accountGate(root,switchAccount);
+const feedback=createFeedbackPanel({
+  panel:document.querySelector('#support-panel'),resume:document.querySelector('#feedback-resume'),
+  onUnauthorized:gate.refresh,logout:gate.logout,toast,
+  context:()=>({accueil:'Accueil',journal:'Journal',statistiques:'Statistiques',reglages:settingsTab==='routines'?'Routines':'Réglages'}[view]??'Autre'),
+  legacyAvailable:()=>legacyJournalAvailable,openJournal:inspectAccount,
+  async importLegacy(){
+    const current=repo;
+    if(!current||!await current.legacyJournal(true))throw new Error('Le journal ne peut plus être importé ici.');
+    if(current!==repo)return;
+    legacyJournalAvailable=false;
+    sync?.queue();
+    await changeMode('real');
+    toast('Votre ancien journal a été récupéré sur cet appareil.');
+  }
+});
 function toast(message){clearTimeout(toastTimer);const el=document.querySelector('#toast');el.textContent=message;el.classList.add('visible');toastTimer=setTimeout(()=>el.classList.remove('visible'),4500);}
 function report(error){console.error(error);saveError=error.message||'Impossible de sauvegarder sur cet appareil.';render();toast(saveError);}
-async function mutate(reducer,message){const targetMode=mode;const run=async()=>{busy=true;try{const next=await repo.mutate(targetMode,reducer);if(mode===targetMode)state=next;saveError='';if(message)toast(message);return true;}catch(e){report(e);return false;}finally{busy=false;render();}};const pending=writeQueue.then(run,run);writeQueue=pending;return pending;}
+async function mutate(reducer,message){const targetMode=mode,target=repo;const run=async()=>{if(!target||target!==repo||inspection)return false;busy=true;try{const next=await target.mutate(targetMode,reducer);if(target!==repo)return false;if(mode===targetMode&&!inspection)state=next;if(targetMode==='real')sync?.queue();saveError='';if(message)toast(message);return true;}catch(e){if(target===repo)report(e);return false;}finally{if(target===repo){busy=false;render();}}};const pending=writeQueue.then(run,run);writeQueue=pending;return pending;}
 const findEntry=id=>D.allEntries(state).find(e=>e.id===id);
 function navigate(to){
   if(to!=='accueil')lastStopped=null;
@@ -49,6 +69,7 @@ function brand(){
 }
 function render(){
   if(!storageReady)return;
+  if(inspection){renderInspection();return;}
   const openedDetails=new Set([...root.querySelectorAll('details[open][id]')].map(el=>el.id));
   const focused=document.activeElement;
   const focusKey=root.contains(focused)&&focused.matches('button')
@@ -56,19 +77,49 @@ function render(){
     : [];
   theme();
   if(!['accueil','journal','statistiques','reglages'].includes(view))view='accueil';
-  root.innerHTML=`<aside class="sidebar">${brand()}<nav aria-label="Navigation principale">${nav()}</nav><div class="local-status">${icon('shield')} Stockage sur cet appareil</div></aside>
-  <div class="workspace"><header class="topbar">${brand()}<div class="top-actions"><span class="connection ${!navigator.onLine?'offline':''}"><i></i>${!navigator.onLine?'Hors connexion':offlineReady?'Prêt hors connexion':'Sur cet appareil'}</span><button class="icon-button" data-action="theme" aria-label="Changer le mode clair ou sombre">${icon(document.documentElement.dataset.theme==='dark'?'sun':'sleep')}</button></div></header>
+  root.innerHTML=`<aside class="sidebar">${brand()}<nav aria-label="Navigation principale">${nav()}</nav><div class="local-status">${icon('shield')} Journal privé et synchronisé</div></aside>
+  <div class="workspace"><header class="topbar">${brand()}<div class="top-actions"><span class="connection ${!navigator.onLine?'offline':''}"><i></i>${!navigator.onLine?'Hors connexion':mode==='demo'?'Démonstration':syncStatus==='synced'?'Synchronisé':syncStatus==='saving'?'Synchronisation…':'Copie locale'}</span><button class="icon-button support-trigger" data-action="feedback-open" aria-label="Retours et compte" title="Retours et compte">${icon('journal')}</button><button class="icon-button support-trigger" data-action="notification-open" aria-label="Notifications" title="Notifications">${icon('bell')}<span class="support-badge" data-support-badge hidden></span></button><button class="icon-button" data-action="theme" aria-label="Changer le mode clair ou sombre">${icon(document.documentElement.dataset.theme==='dark'?'sun':'sleep')}</button></div></header>
   <main id="main" tabindex="-1">${mode==='demo'?`<div class="demo-banner"><span><strong>Mode démonstration</strong> · Exemples fictifs</span><button data-action="mode" data-mode="real">Mes données ${icon('arrow')}</button></div>`:''}
   ${saveError?`<div class="error-banner" role="alert"><strong>Enregistrement non confirmé.</strong> ${esc(saveError)}<br>Vous pouvez réessayer ou exporter les données déjà enregistrées.</div>`:''}
+  ${mode==='real'?syncNotice():''}
   ${view!=='accueil'&&Object.values(state.active).some(Boolean)?`<button class="active-banner" data-action="nav" data-view="accueil">${icon('clock')} Chronomètre en cours ${icon('arrow')}</button>`:''}
   ${view==='accueil'?home():view==='journal'?journal():view==='statistiques'?statistics():settings()}</main>
-  <footer class="page-footer">${icon('shield')} Vos données restent sur cet appareil.</footer></div><nav class="bottom-nav" aria-label="Navigation mobile">${nav(true)}</nav>`;
+  <footer class="page-footer">${icon('shield')} ${mode==='demo'?'La démonstration reste sur cet appareil.':'Votre journal est enregistré sur le serveur et sur cet appareil.'}</footer></div><nav class="bottom-nav" aria-label="Navigation mobile">${nav(true)}</nav>`;
   for(const id of openedDetails){const details=document.getElementById(id);if(details)details.open=true;}
   if(focusKey.length){
     const replacement=[...root.querySelectorAll('button')].find(button=>button.getClientRects().length&&focusKey.every(([name,value])=>button.getAttribute(name)===value));
     replacement?.focus({preventScroll:true});
   }
   tick();
+  feedback.updateBadge();
+}
+
+function syncNotice(){
+  if(syncStatus==='error')return `<section class="error-banner" role="status"><strong>Synchronisation en attente.</strong> Les données sont conservées ici. ${esc(syncIssue)} <button class="text-button" data-action="sync-retry">Réessayer</button></section>`;
+  if(syncStatus!=='conflict')return '';
+  return `<section class="error-banner" role="status"><strong>Deux versions du journal se chevauchent.</strong> Choisissez la copie à conserver après avoir sauvegardé celle de cet appareil.<div class="support-actions"><button class="support-secondary" data-action="export-json">Exporter cette copie</button><button class="support-secondary" data-action="sync-choose" data-side="server">Utiliser la copie serveur</button><button class="support-secondary" data-action="sync-choose" data-side="device">Publier cette copie</button></div></section>`;
+}
+
+function renderInspection(){
+  theme();
+  const active=Object.values(state.active).filter(Boolean);
+  root.innerHTML=`<main id="main" class="inspection-view"><section class="card inspection-banner"><div><strong>Consultation administrative · lecture seule</strong><p>${esc(inspection.subject.email)}</p><small>${inspection.updatedAt?'Dernière synchronisation : '+esc(new Date(inspection.updatedAt).toLocaleString('fr-BE')):'Aucun journal synchronisé pour ce compte.'}</small></div><button class="support-secondary" data-action="inspection-exit">Retour à mon espace</button></section><nav class="support-actions" aria-label="Journal consulté"><button class="support-secondary" data-action="inspection-view" data-view="journal" aria-pressed="${view==='journal'}">Journal</button><button class="support-secondary" data-action="inspection-view" data-view="statistiques" aria-pressed="${view==='statistiques'}">Statistiques</button></nav>${active.length?`<section class="card inspection-banner"><h2>Chronos en cours</h2><ul>${active.map(entry=>`<li>${entry.kind==='nursing'?'Tétée':'Sommeil'} · ${dateLabel(entry.start)} à ${time(entry.start)}</li>`).join('')}</ul></section>`:''}${view==='statistiques'?statistics():journal()}</main>`;
+  root.querySelector('[data-action="manual"]')?.remove();
+}
+
+function inspectAccount(snapshot){
+  if(gate.account()?.role!=='admin'||busy)return;
+  closeModal();
+  inspection=snapshot;
+  state=snapshot.state?withDeviceSettings(snapshot.state):D.initialState();
+  journalDate='';journalKind='all';view='journal';
+  render();window.scrollTo(0,0);
+}
+
+async function exitInspection(){
+  closeModal();inspection=null;view='accueil';history.replaceState(null,'',location.pathname+location.search);
+  state=D.initialState();
+  await refreshJournal();
 }
 function summaryCards(s,home=false){
   const cards=[
@@ -248,7 +299,7 @@ function settings(){
     content=`<section class="card settings-card"><h2>${icon("sparkles")} Automatismes et aides</h2>${toggle('suggestSide','Proposer l’autre sein','Proposition visible, à confirmer d’un clic.',r.suggestSide)}${toggle('mixed','Proposer un repas mixte','Un complément peut rejoindre le repas récent.',r.mixed)}<label class="field inline-field">Fenêtre du complément (minutes)<input type="number" min="1" max="240" id="mixed-window" value="${r.mixedWindow}"></label>${toggle('asleep','Sommeil au sein','Après une tétée marquée « endormi·e », proposer le chrono sommeil.',r.asleep)}${toggle('forgotten','Chronomètre de tétée oublié','Afficher un rappel dans l’application ouverte.',r.forgotten)}<label class="field inline-field">Rappeler après (minutes)<input type="number" min="5" max="240" id="forgotten-minutes" value="${r.forgottenMinutes}"></label>${toggle('night','Ambiance nocturne','Activer le mode sombre sur la plage choisie, en apparence automatique.',r.night)}<div class="field-pair"><label class="field">Début (heure)<input id="night-start" type="number" min="0" max="23" value="${r.nightStart}"></label><label class="field">Fin (heure)<input id="night-end" type="number" min="0" max="23" value="${r.nightEnd}"></label></div><p class="muted">Les rappels s’affichent pendant que l’application est ouverte.</p></section>
     <button class="privacy-link sage" data-action="settings-tab" data-tab="privacy">${icon('shield')} <span><strong>Confidentialité et contrôle</strong><small>Gérer la localisation et le microphone</small></span>${icon('chevron')}</button>`;
   }else if(settingsTab==='privacy'){
-    content=`<section class="card settings-card privacy-card"><span class="round-icon sage">${icon('shield')}</span><h2>Confidentialité et contrôle</h2><p>Tout est enregistré dans ce navigateur. Aucune donnée n’est envoyée à un serveur, aucun compte n’est créé.</p><div class="privacy-divider"></div>${toggle('geo','Localisation ponctuelle','Désactivée par défaut. Reconnaître un lieu habituel au START, sans suivi continu.',s.geoEnabled,'permission')}${toggle('mic','Microphone facultatif','Désactivé par défaut. Mesure locale de 3 secondes, uniquement à votre demande.',s.micEnabled,'permission')}<p class="muted">Aucun audio conservé. Le signal relatif dépend du téléphone ; ce n’est pas un sonomètre. Les événements conservent seulement un nom de lieu, jamais les coordonnées GPS.</p><button class="secondary-button" data-action="habitual">${icon('pin')} Ajouter un lieu habituel ici</button><ul class="editable-list">${s.habitualPlaces.map((p,i)=>`<li><span>${esc(p.label)} <small>rayon ${p.radius} m</small></span><button data-action="delete-habitual" data-index="${i}" aria-label="Supprimer ${esc(p.label)}">${icon('close')}</button></li>`).join('')}</ul><p class="muted">Les lieux habituels conservent localement des coordonnées arrondies à 0,001° et un rayon de 300 m. Un lieu incertain reste inconnu. Supprimer un lieu efface ses coordonnées.</p></section><section class="card settings-card"><h2>Export & sauvegarde</h2><div class="export-buttons"><button class="secondary-button" data-action="export-json">${icon('download')} Sauvegarde JSON</button><button class="secondary-button" data-action="export-csv">${icon('download')} Export CSV</button><button class="text-button" data-action="import">Restaurer une sauvegarde JSON</button></div><p class="muted">Le JSON inclut les chronos en cours et les réglages, y compris les lieux habituels. Le CSV contient les activités terminées. Conservez les exports dans un endroit privé. Le navigateur peut effacer son stockage : exportez régulièrement.</p><button class="text-button" data-action="persist">Demander un stockage persistant</button></section><section class="card settings-card"><h2>Partage familial</h2><p>Cette version fonctionne sur un seul navigateur. La synchronisation familiale n’est pas connectée.</p><span class="badge">Aucun backend · Aucun transfert</span><p class="muted">Changer d’appareil nécessite un export puis une restauration. Un véritable partage sécurisé nécessitera un serveur, des comptes et une gestion des accès.</p></section><button class="danger-link" data-action="erase">Effacer ${mode==='demo'?'la démonstration':'mes données locales'}</button>`;
+    content=`<section class="card settings-card privacy-card"><span class="round-icon sage">${icon('shield')}</span><h2>Confidentialité et contrôle</h2><p>Votre journal se synchronise avec votre compte et reste disponible sur cet appareil. L’administration peut le consulter pour l’assistance, en lecture seule.</p><div class="privacy-divider"></div>${toggle('geo','Localisation ponctuelle','Désactivée par défaut. Reconnaître un lieu habituel au START, sans suivi continu.',s.geoEnabled,'permission')}${toggle('mic','Microphone facultatif','Désactivé par défaut. Mesure locale de 3 secondes, uniquement à votre demande.',s.micEnabled,'permission')}<p class="muted">Aucun audio conservé. Le signal relatif dépend du téléphone ; ce n’est pas un sonomètre. Les événements conservent seulement un nom de lieu, jamais les coordonnées GPS.</p><button class="secondary-button" data-action="habitual">${icon('pin')} Ajouter un lieu habituel ici</button><ul class="editable-list">${s.habitualPlaces.map((p,i)=>`<li><span>${esc(p.label)} <small>rayon ${p.radius} m</small></span><button data-action="delete-habitual" data-index="${i}" aria-label="Supprimer ${esc(p.label)}">${icon('close')}</button></li>`).join('')}</ul><p class="muted">Les lieux habituels conservent localement des coordonnées arrondies à 0,001° et un rayon de 300 m. Un lieu incertain reste inconnu. Supprimer un lieu efface ses coordonnées.</p></section><section class="card settings-card"><h2>Export & sauvegarde</h2><div class="export-buttons"><button class="secondary-button" data-action="export-json">${icon('download')} Sauvegarde JSON</button><button class="secondary-button" data-action="export-csv">${icon('download')} Export CSV</button><button class="text-button" data-action="import">Restaurer une sauvegarde JSON</button></div><p class="muted">Le JSON inclut les chronos en cours et les réglages, y compris les lieux habituels. Le CSV contient les activités terminées. Conservez les exports dans un endroit privé. Le navigateur peut effacer son stockage : exportez régulièrement.</p><button class="text-button" data-action="persist">Demander un stockage persistant</button></section><section class="card settings-card"><h2>Synchronisation</h2><p>Connectez-vous au même compte sur vos appareils pour retrouver votre journal. Les saisies hors ligne seront envoyées au retour du réseau.</p><p class="muted">La démonstration, les coordonnées des lieux habituels et les autorisations des capteurs restent sur chaque appareil.</p></section><button class="danger-link" data-action="erase">Effacer ${mode==='demo'?'la démonstration':'mon journal'}</button>`;
   }else{
     content=`<section class="card settings-card"><h2>Affichage & installation</h2><label class="field">Apparence<select id="theme-setting"><option value="auto" ${selected(s.theme,'auto')}>Automatique (système et routine nocturne)</option><option value="light" ${selected(s.theme,'light')}>Claire</option><option value="dark" ${selected(s.theme,'dark')}>Sombre</option></select></label><button class="secondary-button" data-action="install">${icon('download')} Installer BébéSuivi</button><p class="muted">iPhone / iPad : Safari → Partager → Sur l’écran d’accueil. Android / ordinateur : menu du navigateur → Installer. HTTPS est nécessaire hors de localhost.</p><div class="status-line">${icon(offlineReady?'check':'clock')} ${offlineReady?'L’application est prête hors connexion.':'Le cache hors connexion est en préparation ou indisponible.'}</div></section><section class="card settings-card"><div class="section-title"><div><h2>Lieux de sommeil</h2></div><button class="text-button" data-action="add-place">${icon('plus')} Ajouter</button></div><ul class="editable-list">${s.sleepPlaces.map((p,i)=>`<li><span>${esc(p)}</span><button data-action="rename-place" data-index="${i}" aria-label="Renommer ${esc(p)}">${icon('edit')}</button><button data-action="delete-place" data-index="${i}" aria-label="Retirer ${esc(p)}">${icon('close')}</button></li>`).join('')}</ul><p class="muted">Ces lieux décrivent les observations ; ils ne sont pas des recommandations de couchage. Les changements de liste préservent les libellés du journal.</p></section><section class="card settings-card"><div class="section-title"><div><h2>Pastilles d’observation</h2></div><button class="text-button" data-action="add-tag">${icon('plus')} Ajouter</button></div><div class="editable-chips">${s.tags.map((t,i)=>`<span class="editable-chip">${esc(t.label)}<button data-action="rename-tag" data-index="${i}" aria-label="Renommer ${esc(t.label)}">${icon('edit')}</button><button data-action="delete-tag" data-index="${i}" aria-label="Retirer ${esc(t.label)}">${icon('close')}</button></span>`).join('')}</div><p class="muted">Les pastilles restent facultatives. Une seule réponse par thème, plusieurs observations personnelles possibles.</p></section><section class="card settings-card"><h2>Mode démonstration</h2><p>Explorez les statistiques avec des données fictives dans un espace séparé.</p><button class="secondary-button" data-action="mode" data-mode="${mode==='demo'?'real':'demo'}">${mode==='demo'?'Revenir à mes données':'Explorer la démonstration'} ${icon('arrow')}</button></section>`;
   }
@@ -278,6 +329,12 @@ function editActivity(id=null,kind='nursing',meal=null){
   <details ${existing?'open':''}><summary>Observations facultatives</summary>${groupedTags(options,renderTag)}<label class="field form-notes">Notes<textarea name="notes" maxlength="4000" rows="3" placeholder="Facultatif">${esc(e.notes)}</textarea></label></details>
   <div class="dialog-actions"><button class="primary-button" type="submit">${icon('check')} Enregistrer</button>${existing?'<button class="danger-link" type="button" id="delete-entry">Supprimer</button>':'<button class="text-button" type="button" data-close>Annuler</button>'}</div></form>`);
   const form=modal.querySelector('form');
+  if(inspection){
+    modal.querySelector('#dialog-title').textContent='Détail de l’activité';
+    form.querySelectorAll('input, select, textarea, button:not([data-close])').forEach(control=>{control.disabled=true;if(control.matches('button[type="submit"],#delete-entry'))control.hidden=true;});
+    form.onsubmit=event=>event.preventDefault();
+    return;
+  }
   if(kind==='sleep'){
     const duration=form.querySelector('#sleep-duration');
     const update=()=>{
@@ -315,19 +372,22 @@ function confirmAction(title,description,callback,phrase=null){closeModal();open
 function textDialog(title,label,value,callback){openModal(`<h2 id="dialog-title">${title}</h2><form><label class="field">${label}<input name="value" value="${esc(value)}" required maxlength="80" autocomplete="off"></label><div class="dialog-actions"><button class="primary-button">Enregistrer</button><button type="button" class="text-button" data-close>Annuler</button></div></form>`);modal.querySelector('form').onsubmit=async e=>{e.preventDefault();const v=new FormData(e.target).get('value').trim();if(v){closeModal();await callback(v);}};}
 function manualDialog(){openModal(`<h2 id="dialog-title">Un moment passé</h2><p>Choisissez le type d’activité à ajouter.</p><div class="manual-choices">${[['nursing','Une tétée'],['bottle','Un biberon'],['sleep','Un sommeil']].map(([k,l])=>`<button class="secondary-button" data-manual-kind="${k}">${icon(k)}${l}${icon('arrow')}</button>`).join('')}</div>`);modal.querySelectorAll('[data-manual-kind]').forEach(b=>b.onclick=()=>{closeModal();editActivity(null,b.dataset.manualKind);});}
 
-async function locate(id,silent=false){const capturedMode=mode;try{const p=await currentPosition();const label=recognizePlace(p.coords,state.settings.habitualPlaces);if(mode!==capturedMode)return;const ok=await mutate(s=>{const e=D.allEntries(s).find(e=>e.id===id);if(e){e.place=label;e.updatedAt=Date.now();}return s;});if(ok&&!silent)toast(label?`Lieu reconnu : ${label}`:'Lieu inconnu ; aucune position précise conservée.');}catch(e){if(!silent)toast(e.message);}}
+async function locate(id,silent=false){const capturedMode=mode,target=repo;try{const p=await currentPosition();if(target!==repo||mode!==capturedMode)return;const label=recognizePlace(p.coords,state.settings.habitualPlaces);const ok=await mutate(s=>{const e=D.allEntries(s).find(e=>e.id===id);if(e){e.place=label;e.updatedAt=Date.now();}return s;});if(ok&&!silent)toast(label?`Lieu reconnu : ${label}`:'Lieu inconnu ; aucune position précise conservée.');}catch(e){if(!silent&&target===repo)toast(e.message);}}
 async function startActivity(kind){const now=Date.now();const ok=await mutate(s=>kind==='nursing'?D.startNursing(s,now,nextSide):D.startSleep(s,now),kind==='nursing'?'Tétée démarrée et début sauvegardé.':'Sommeil démarré et début sauvegardé.');if(ok){nextSide=null;lastStopped=null;render();if(kind==='nursing')window.scrollTo(0,0);if(kind==='nursing'&&state.settings.geoEnabled&&state.settings.habitualPlaces.length)locate(state.active.nursing.id,true);}}
-async function changeMode(to){if(busy)return;mode=to;try{localStorage.setItem('bebesuivi-mode',mode);}catch{}state=await repo.read(mode);if(mode==='demo'&&!state.entries.length&&!Object.values(state.active).some(Boolean))state=await repo.mutate(mode,()=>D.demoState());lastStopped=null;nextSide=null;render();toast(mode==='demo'?'Démonstration : exemples fictifs uniquement.':'Votre journal réel est ouvert.');}
+async function readMode(target,space){const saved=await target.read(space);if(space==='demo'&&!saved.entries.length&&!Object.values(saved.active).some(Boolean))return target.mutate(space,s=>s.entries.length||Object.values(s.active).some(Boolean)?s:D.demoState());return saved;}
+async function changeMode(to){const target=repo;if(busy||!target)return;mode=to;try{localStorage.setItem(`bebesuivi-mode:${target.accountId}`,to);}catch{}const next=await readMode(target,to);if(target!==repo||mode!==to)return;state=next;lastStopped=null;nextSide=null;render();toast(to==='demo'?'Démonstration : exemples fictifs uniquement.':'Votre journal réel est ouvert.');}
 function download(content,type,extension){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([content],{type}));a.href=url;a.download=`bebesuivi-${mode}-${D.dayKey(Date.now())}.${extension}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
 function exportJSON(){download(JSON.stringify({app:'BébéSuivi',schema:D.SCHEMA,mode,exportedAt:new Date().toISOString(),state},null,2),'application/json','json');}
 async function importJSON(){
+  const target=repo;
   openModal(`<h2 id="dialog-title">Restaurer une sauvegarde</h2><p>La restauration remplace cet espace (${mode==='demo'?'démonstration':'données réelles'}). Exportez-le d’abord si nécessaire.</p><label class="field">Sauvegarde BébéSuivi JSON<input id="import-file" type="file" accept="application/json,.json"></label><div class="form-error" role="alert"></div>`);
   modal.querySelector('input').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;if(file.size>20000000)throw new Error('Sauvegarde trop volumineuse (maximum 20 Mo).');const backup=JSON.parse(await file.text());
+    if(target!==repo)return;
     validateBackup(backup);
     if(backup.mode==='demo'&&mode==='real')throw new Error('Les données fictives doivent être restaurées dans le mode démonstration.');
     if(backup.mode==='real'&&mode==='demo')throw new Error('Revenez à vos données réelles pour restaurer cette sauvegarde.');
     confirmAction('Remplacer cet espace ?',`${backup.state.entries.length} activités et les chronomètres de cette sauvegarde seront restaurés.`,async()=>{await mutate(()=>backup.state,'Sauvegarde restaurée.');},'RESTAURER');
-  }catch(err){modal.querySelector('.form-error').textContent=err.message;}};
+  }catch(err){const problem=modal.querySelector('.form-error');if(target===repo&&problem)problem.textContent=err.message;}};
 }
 function validateBackup(b){
   if(!b||b.app!=='BébéSuivi'||b.schema!==D.SCHEMA||!['demo','real'].includes(b.mode)||!Array.isArray(b.state?.entries)||b.state.schema!==D.SCHEMA)throw new Error('Ce fichier n’est pas une sauvegarde BébéSuivi compatible.');
@@ -342,6 +402,20 @@ function validateBackup(b){
 }
 
 root.addEventListener('click',async event=>{const button=event.target.closest('[data-action]');if(!button)return;const a=button.dataset.action;try{
+  if(inspection){
+    if(a==='inspection-exit'){await exitInspection();return;}
+    if(a==='inspection-view'){view=button.dataset.view;render();return;}
+    if(!['edit','journal-step','clear-filters','trend','period','today'].includes(a))return;
+  }
+  if(a==='feedback-open'||a==='notification-open'){feedback.open(a==='notification-open'?'notifications':'inbox',button);return;}
+  if(a==='sync-retry'){sync?.queue(0);return;}
+  if(a==='sync-choose'){
+    const server=button.dataset.side==='server';
+    if(confirm(server?'Utiliser la copie serveur ? Les changements propres à cet appareil seront remplacés.':'Publier cette copie ? Les changements propres à la version serveur seront remplacés.')){
+      try{if(!await sync?.choose(button.dataset.side))toast('Synchronisation en cours. Réessayez dans un instant.');}catch(error){toast(error.message);}
+    }
+    return;
+  }
   if(a==='nav'){
     if(button.dataset.view==='reglages')settingsTab='general';
     navigate(button.dataset.view);
@@ -381,14 +455,15 @@ root.addEventListener('click',async event=>{const button=event.target.closest('[
   if(a==='rename-tag'){const i=Number(button.dataset.index);textDialog('Renommer la pastille','Texte de la pastille',state.settings.tags[i].label,v=>mutate(s=>{s.settings.tags[i].label=v;return s;},'Pastille mise à jour.'));}
   if(a==='delete-tag')await mutate(s=>{s.settings.tags.splice(Number(button.dataset.index),1);return s;},'Pastille retirée. Les observations passées sont conservées.');
   if(a==='delete-habitual')await mutate(s=>{s.settings.habitualPlaces.splice(Number(button.dataset.index),1);return s;},'Lieu et coordonnées supprimés.');
-  if(a==='habitual'){textDialog('Un lieu habituel','Nom (ex. Maison)','',async label=>{try{const p=await currentPosition();await mutate(s=>{s.settings.habitualPlaces.push({id:D.uid(),label,latitude:Math.round(p.coords.latitude*1000)/1000,longitude:Math.round(p.coords.longitude*1000)/1000,radius:300});return s;},'Lieu ajouté. Activez la localisation pour le reconnaître au démarrage.');}catch(e){toast(e.message);}});}
+  if(a==='habitual'){const target=repo;textDialog('Un lieu habituel','Nom (ex. Maison)','',async label=>{try{const p=await currentPosition();if(target!==repo)return;await mutate(s=>{s.settings.habitualPlaces.push({id:D.uid(),label,latitude:Math.round(p.coords.latitude*1000)/1000,longitude:Math.round(p.coords.longitude*1000)/1000,radius:300});return s;},'Lieu ajouté. Activez la localisation pour le reconnaître au démarrage.');}catch(e){if(target===repo)toast(e.message);}});}
   if(a==='locate')await locate(button.dataset.id);
-  if(a==='sound'&&!soundBusy){const id=button.dataset.id,captured=mode;soundBusy=true;render();try{const noise=await measureSound();if(captured===mode)await mutate(s=>{const e=D.allEntries(s).find(e=>e.id===id);if(e){e.noise=noise;e.updatedAt=Date.now();}return s;},`Signal ${noise.bucket}. Mesure indicative, audio non conservé.`);}catch(e){toast(e.message);}finally{soundBusy=false;render();}}
+  if(a==='sound'&&!soundBusy){if(feedback.usesMicrophone()){toast('Arrêtez d’abord la dictée du retour.');return;}const id=button.dataset.id,captured=mode,target=repo;soundBusy=true;render();try{const noise=await measureSound();if(target===repo&&captured===mode)await mutate(s=>{const e=D.allEntries(s).find(e=>e.id===id);if(e){e.noise=noise;e.updatedAt=Date.now();}return s;},`Signal ${noise.bucket}. Mesure indicative, audio non conservé.`);}catch(e){if(target===repo)toast(e.message);}finally{if(target===repo){soundBusy=false;render();}}}
   if(a==='persist'){const persisted=await navigator.storage?.persist?.();toast(persisted?'Stockage persistant accordé. Pensez aussi aux exports.':'Le navigateur n’a pas accordé de garantie supplémentaire. Exportez régulièrement.');}
   if(a==='install'){if(installPrompt){await installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;}else toast('iOS : Safari → Partager → Sur l’écran d’accueil. Sinon : menu du navigateur → Installer l’application.');}
   if(a==='erase')confirmAction('Effacer cet espace ?',`Les activités, chronos et réglages de ${mode==='demo'?'la démonstration':'votre journal réel'} seront effacés. Une sauvegarde exportée permet de les restaurer.`,async()=>mutate(()=>D.initialState(),'Espace local effacé.'),'EFFACER');
 }catch(e){report(e);}});
 root.addEventListener('change',async event=>{const el=event.target;try{
+  if(inspection&&!['journal-date','journal-kind','stats-date','cross-dimension','cross-metric'].includes(el.id))return;
   if(el.id==='journal-date'){journalDate=el.value;render();}
   if(el.id==='journal-kind'){journalKind=el.value;render();}
   if(el.id==='stats-date'&&el.value){anchor=el.value;render();}
@@ -403,17 +478,60 @@ root.addEventListener('change',async event=>{const el=event.target;try{
 modal.addEventListener('click',e=>{if(e.target.closest('[data-close]'))closeModal();});
 modal.addEventListener('cancel',()=>{modal.innerHTML='';});
 window.addEventListener('hashchange',()=>{
+  if(inspection)return;
+  if(location.hash.startsWith('#invitation=')){void gate.refresh();return;}
   const destination=location.hash.slice(1)||'accueil';
   if(destination==='main')return;
   view=destination;
   if(view!=='accueil')lastStopped=null;
   render();
 });
-window.addEventListener('online',render);window.addEventListener('offline',render);
+window.addEventListener('online',async()=>{await gate.refresh();sync?.queue(0);render();});window.addEventListener('offline',render);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
 window.addEventListener('appinstalled',()=>toast('BébéSuivi est installé.'));
-document.addEventListener('visibilitychange',async()=>{if(!document.hidden){try{state=await repo.read(mode);render();}catch(e){report(e);}}});
+async function refreshJournal(target=repo){if(!target||busy||inspection)return;const space=mode;try{const next=await target.read(space);if(target===repo&&mode===space&&!busy&&!inspection){state=next;render();}}catch(e){if(target===repo)report(e);}}
+document.addEventListener('visibilitychange',async()=>{if(!document.hidden){await gate.refresh();sync?.queue(0);await refreshJournal();}});
 function tick(){const now=Date.now();document.querySelectorAll('[data-clock]').forEach(el=>{const e=state.active[el.dataset.clock];el.textContent=clockText(D.duration(e,now));});document.querySelectorAll('[data-side-clock]').forEach(el=>el.textContent=minutes(D.duration(state.active.nursing,now,el.dataset.sideClock)));document.querySelectorAll('[data-since]').forEach(el=>el.textContent=`Il y a ${minutes(Math.max(0,now-Number(el.dataset.since)))}`);const banner=document.querySelector('#forgotten');if(banner)banner.hidden=!(state.settings.routines.forgotten&&state.active.nursing&&now-state.active.nursing.start>=state.settings.routines.forgottenMinutes*60000);theme();}
 setInterval(tick,1000);
-async function boot(){try{state=await repo.read(mode);if(mode==='demo'&&!state.entries.length&&!Object.values(state.active).some(Boolean))state=await repo.mutate(mode,()=>D.demoState());storageReady=true;render();if('serviceWorker'in navigator){try{const reg=await navigator.serviceWorker.register('./sw.js');await navigator.serviceWorker.ready;offlineReady=true;render();reg.addEventListener('updatefound',()=>toast('Une mise à jour se prépare. Vos données restent enregistrées.'));}catch(e){console.warn('Service worker indisponible',e);}}}catch(e){root.innerHTML=`<main class="loading"><h1>Le stockage local est indisponible</h1><p>${esc(e.message)}</p><p>Ouvrez BébéSuivi dans une fenêtre normale et autorisez le stockage du site. Aucune activité ne sera annoncée comme enregistrée sans confirmation du navigateur.</p><button data-action="retry">Réessayer</button></main>`;}}
-boot();
+async function switchAccount(account){
+  storageReady=false;
+  closeModal();
+  sync?.stop();sync=null;inspection=null;syncStatus='saving';syncIssue='';
+  repo?.close();
+  repo=null;
+  writeQueue=Promise.resolve();
+  state=D.initialState();
+  busy=soundBusy=legacyJournalAvailable=false;
+  nextSide=lastStopped=null;
+  saveError='';
+  mode='real';
+  journalDate='';journalKind='all';settingsTab='general';
+  feedback.setAccount(account);
+  document.querySelector('#toast').classList.remove('visible');
+  root.innerHTML='';
+  if(!account)return;
+  root.innerHTML='<main class="loading"><p>Ouverture de votre journal…</p></main>';
+  const target=new LocalRepository(()=>{void refreshJournal(target);if(target===repo)sync?.queue();},account.id);
+  repo=target;
+  try{mode=localStorage.getItem(`bebesuivi-mode:${account.id}`)==='demo'?'demo':'real';}catch{}
+  try{
+    const [next,legacy]=await Promise.all([readMode(target,mode),target.legacyJournal()]);
+    if(target!==repo)return;
+    state=next;legacyJournalAvailable=legacy;storageReady=true;render();
+    sync=createJournalSync(target,{
+      status(value,issue=''){if(target!==repo||value===syncStatus&&issue===syncIssue)return;syncStatus=value;syncIssue=issue;if(!inspection)render();},
+      changed:()=>refreshJournal(target),unauthorized:gate.refresh
+    });
+    sync.queue(0);
+    if(legacy)toast('Un ancien journal local est récupérable dans Retours → Mon compte.');
+  }catch(error){if(target===repo)root.innerHTML=`<main class="loading"><h1>Le stockage local est indisponible</h1><p>${esc(error.message)}</p><button data-action="retry">Réessayer</button></main>`;}
+}
+async function cacheApp(){
+  if(!('serviceWorker'in navigator))return;
+  try{const reg=await navigator.serviceWorker.register('./sw.js');await navigator.serviceWorker.ready;offlineReady=true;render();reg.addEventListener('updatefound',()=>toast('Une mise à jour se prépare. Vos données restent enregistrées.'));}
+  catch(error){console.warn('Service worker indisponible',error);}
+}
+void gate.refresh();
+void cacheApp();
+setInterval(()=>{if(gate.account())void gate.refresh();},60_000);
+setInterval(()=>{if(!document.hidden)sync?.queue(0);},20_000);

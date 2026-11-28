@@ -1,18 +1,37 @@
-// Optional integration suite: start `npm start`, then `npm run test:browser`.
+// Optional integration suite: `npm run test:browser` starts an isolated server.
 // Uses an isolated temporary browser profile. Never touches a personal Chrome profile.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createApp } from '../server.mjs';
+import { createStore } from '../api/store.mjs';
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE??'playwright');
-const url=process.env.TEST_URL??'http://127.0.0.1:4173';
 const profile=await mkdtemp(path.join(os.tmpdir(),'bebesuivi-test-'));
 const shots=path.resolve(process.env.SCREENSHOT_DIR??'docs/captures');await mkdir(shots,{recursive:true});
+const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');
+const url=`http://127.0.0.1:${listener.address().port}`;
+const store=createStore(':memory:');
+const firstInvite=store.invite('admin@example.test','admin');
+const password='mot de passe fictif de test';
+let transcriptions=0;
+const app=createApp({store,origin:url,apiKey:'simulation',fetchImpl:async endpoint=>{
+  if(endpoint.endsWith('/audio/transcriptions')){
+    transcriptions++;
+    if(transcriptions===1)return new Response(null,{status:503});
+    return Response.json({text:'Le bouton reste gris.'});
+  }
+  return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({cleanedMessage:'Le bouton reste gris.',summary:{title:'Bouton gris',context:'Journal',observed:'Le bouton reste gris.',expected:'',steps:[],requests:[],uncertainties:[]},evidence:{observed:['Le bouton reste gris.'],steps:[]}})}]}]});
+}});
+listener.on('request',app.listeners('request')[0]);
 const errors=[],passed=[];
-let context,page;
-const launch=async()=>{context=await chromium.launchPersistentContext(profile,{channel:process.env.BROWSER_CHANNEL??'chrome',headless:true,args:['--use-fake-device-for-media-stream'],viewport:{width:1440,height:1000},timezoneId:'Europe/Brussels',colorScheme:'light'});page=context.pages()[0]??await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await page.locator('.nursing-card').waitFor();await page.evaluate(()=>navigator.serviceWorker.ready);};
-const read=async(mode='real')=>page.evaluate(async mode=>{const {LocalRepository}=await import('./src/storage.js');const r=new LocalRepository();const s=await r.read(mode);r.channel?.close();return s;},mode);
-const patch=async changes=>page.evaluate(async changes=>{const {LocalRepository}=await import('./src/storage.js');const r=new LocalRepository();await r.mutate('real',s=>{if(changes.theme)s.settings.theme=changes.theme;if(changes.shift){s.active.nursing.start-=changes.shift;s.active.nursing.segments[0].start-=changes.shift;}return s;});r.channel?.close();},changes);
+let context,page,activated=false;
+const activate=async link=>{await page.goto(link);await page.locator('#account-form [name=password]').fill(password);await page.locator('#account-form [name=confirm]').fill(password);await page.locator('#account-form [type=submit]').click();};
+const launch=async()=>{context=await chromium.launchPersistentContext(profile,{channel:process.env.BROWSER_CHANNEL??'chrome',headless:true,args:['--use-fake-device-for-media-stream'],viewport:{width:1440,height:1000},timezoneId:'Europe/Brussels',colorScheme:'light'});page=context.pages()[0]??await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(url);if(!activated){await page.getByRole('heading',{name:'Connexion à BébéSuivi'}).waitFor();await activate(`${url}/#invitation=${firstInvite.token}`);activated=true;}await page.locator('.nursing-card').waitFor();await page.evaluate(()=>navigator.serviceWorker.ready);};
+const read=async(mode='real')=>page.evaluate(async mode=>{const {LocalRepository}=await import('./src/storage.js');const r=new LocalRepository(()=>{},JSON.parse(localStorage.getItem('bebesuivi-offline-account')).id);const s=await r.read(mode);r.close();return s;},mode);
+const patch=async changes=>page.evaluate(async changes=>{const {LocalRepository}=await import('./src/storage.js');const r=new LocalRepository(()=>{},JSON.parse(localStorage.getItem('bebesuivi-offline-account')).id);await r.mutate('real',s=>{if(changes.theme)s.settings.theme=changes.theme;if(changes.shift){s.active.nursing.start-=changes.shift;s.active.nursing.segments[0].start-=changes.shift;}return s;});r.close();},changes);
 const until=async fn=>{for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,50));}throw new Error('Timed out waiting for persisted data');};
 const click=async selector=>{await page.locator(selector).click();};
 const nav=async name=>{await page.locator(`.sidebar [data-view="${name}"]`).click();};
@@ -68,10 +87,11 @@ try{
   await click('[data-action="import"]');await dialog.locator('input[type=file]').setInputFiles(backupPath);await dialog.locator('[name=confirmation]').fill('RESTAURER');await dialog.locator('button[type=submit]').click();await until(async()=>(await read()).entries.length===3);check('JSON restore with explicit confirmation');
   // Two independent tabs contend on the same atomic transaction.
   const other=await context.newPage();await other.goto(url);await other.locator('.nursing-card').waitFor();
-  const conflicts=await Promise.all([page,other].map(p=>p.evaluate(async()=>{const{LocalRepository}=await import('./src/storage.js');const{startNursing}=await import('./src/domain.js');const r=new LocalRepository();try{await r.mutate('real',s=>startNursing(s,Date.now()));return 'saved';}catch{return 'refused';}finally{r.channel?.close();}})));
+  const conflicts=await Promise.all([page,other].map(p=>p.evaluate(async()=>{const{LocalRepository}=await import('./src/storage.js');const{startNursing}=await import('./src/domain.js');const r=new LocalRepository(()=>{},JSON.parse(localStorage.getItem('bebesuivi-offline-account')).id);try{await r.mutate('real',s=>startNursing(s,Date.now()));return 'saved';}catch{return 'refused';}finally{r.close();}})));
   assert.deepEqual(conflicts.sort(),['refused','saved']);assert.ok((await read()).active.nursing);await other.close();await page.bringToFront();check('Concurrent tabs cannot start two nursing timers');
   await nav('accueil');await page.locator('[data-action="stop-nursing"]').waitFor();await click('[data-action="stop-nursing"]');await until(async()=>!(await read()).active.nursing);
-  await context.setOffline(true);await page.reload();await page.locator('.nursing-card').waitFor();assert.equal(await page.locator('.connection').textContent(),'Hors connexion');await click('[data-action="start-nursing"]');await until(async()=>Boolean((await read()).active.nursing));await click('[data-action="stop-nursing"]');await until(async()=>(await read()).active.nursing===null);check('Offline cold reload, START and STOP');await context.setOffline(false);
+  await context.setOffline(true);await page.reload();await page.locator('.nursing-card').waitFor();assert.equal(await page.locator('.connection').textContent(),'Hors connexion');await click('[data-action="start-nursing"]');await until(async()=>Boolean((await read()).active.nursing));const offlineId=(await read()).active.nursing.id;await click('[data-action="stop-nursing"]');await until(async()=>(await read()).active.nursing===null);await context.setOffline(false);
+  await until(async()=>(await context.request.get(`${url}/api/journal`).then(response=>response.json())).state?.entries?.some(entry=>entry.id===offlineId));check('Offline cold reload, START and STOP, then synchronization on reconnect');
   const cdp=await context.newCDPSession(page);const manifest=await cdp.send('Page.getAppManifest');assert.ok(manifest.url.endsWith('manifest.webmanifest'));assert.equal(manifest.errors.length,0);const data=JSON.parse(manifest.data);assert.equal(data.display,'standalone');for(const i of data.icons){assert.equal((await context.request.get(new URL(i.src,url).href)).status(),200);}assert.ok(await page.evaluate(()=>Boolean(navigator.serviceWorker.controller)));check('Manifest, 192/512 PNG icons, standalone display and controlling service worker');
   await page.bringToFront();await context.grantPermissions(['geolocation','microphone'],{origin:url});await context.setGeolocation({latitude:50.123456,longitude:4.654321,accuracy:20});
   await nav('reglages');await click('.settings-tabs [data-tab="privacy"]');await click('[data-action="habitual"]');await dialog.locator('[name="value"]').fill('Lieu fictif de test');await dialog.locator('button.primary-button').click();await until(async()=>(await read()).settings.habitualPlaces.length===1);assert.equal((await read()).settings.habitualPlaces[0].latitude,50.123);
@@ -90,6 +110,75 @@ try{
   await page.setViewportSize({width:390,height:844});await page.goto(url+'/#accueil');await page.locator('.nursing-card').waitFor();await click('[data-action="theme"]');await until(async()=>(await read()).settings.theme==='dark');await page.screenshot({path:path.join(shots,'accueil-sombre-mobile.png'),fullPage:false});check('Dark mode');
   await page.evaluate(()=>{window.originalPut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(){throw new DOMException('Stockage plein (simulation de test)','QuotaExceededError');};});
   await click('[data-action="start-nursing"]');await page.locator('.error-banner').waitFor();assert.equal((await read()).active.nursing,null);await page.evaluate(()=>{IDBObjectStore.prototype.put=window.originalPut;});await click('[data-action="start-nursing"]');await until(async()=>Boolean((await read()).active.nursing));await click('[data-action="stop-nursing"]');await until(async()=>(await read()).active.nursing===null);check('Failed disk write is visible and never reported as a saved activity; retry succeeds');
+  await click('[data-action="feedback-open"]');
+  await click('[data-support="account"]');
+  await page.locator('[data-support-form="invite"] [name=email]').fill('tester@example.test');
+  await click('[data-support-form="invite"] [type=submit]');
+  const inviteLink=page.getByRole('textbox',{name:'Lien d’invitation'});await inviteLink.waitFor();
+  const testerInvite=await inviteLink.inputValue();
+  await page.evaluate(async()=>{
+    const { LocalRepository }=await import('./src/storage.js');const { startSleep, stopActivity }=await import('./src/domain.js');
+    const legacy=new LocalRepository();const end=Date.now();
+    await legacy.mutate('real',state=>stopActivity(startSleep(state,end-60_000),'sleep',end));legacy.close();
+  });
+  await click('[data-support="logout"]');await page.locator('#account-form').waitFor();
+  await activate(testerInvite);await page.locator('.nursing-card').waitFor();
+  assert.equal((await read()).entries.length,0);check('Invited tester chooses a password and has an isolated journal');
+  await click('[data-action="feedback-open"]');await click('[data-support="account"]');
+  page.once('dialog',dialog=>dialog.accept());await click('[data-support="legacy"]');
+  await until(async()=>(await read()).entries.length===1);
+  assert.equal((await read()).entries[0].kind,'sleep');await page.locator('[data-support="legacy"]').waitFor({state:'detached'});
+  await click('.support-heading [data-support="close"]');check('Legacy journal is copied only after confirmation and cannot be claimed twice');
+  await until(async()=>(await context.request.get(`${url}/api/journal`).then(response=>response.json())).state?.entries?.some(entry=>entry.kind==='sleep'));
+  const secondDevice=await context.browser().newContext();
+  try{
+    const fresh=await secondDevice.newPage();await fresh.goto(url);
+    await fresh.locator('#account-form [name=email]').fill('tester@example.test');
+    await fresh.locator('#account-form [name=password]').fill(password);
+    await fresh.locator('#account-form [type=submit]').click();
+    await fresh.locator('.sidebar [data-view="journal"]').click();
+    await fresh.locator('.activity-row').waitFor();
+    assert.equal(await fresh.locator('.activity-row').count(),1);
+  }finally{await secondDevice.close();}
+  check('A second signed-in device retrieves the server journal into its own copy');
+  await click('[data-action="feedback-open"]');await click('[data-support="compose"]');
+  await page.locator('[data-support-form="compose"] [name=text]').fill('Déjà saisi.');
+  await click('[data-support="voice-start"]');await page.locator('[data-support="voice-stop"]').waitFor();
+  await page.getByRole('button',{name:'Mettre en arrière-plan'}).click();await page.locator('#feedback-resume').waitFor();
+  await click('.bottom-nav [data-view="journal"]');await page.waitForURL('**/#journal');
+  await click('#feedback-resume');await click('[data-support="voice-stop"]');
+  await page.locator('[data-support="voice-retry"]').waitFor();
+  await click('[data-support="voice-retry"]');
+  await until(async()=>(await page.locator('[data-support-form="compose"] [name=text]').inputValue()).includes('Le bouton reste gris.'));
+  assert.equal((await context.request.get(`${url}/api/feedback`).then(response=>response.json())).items.length,0);
+  await page.locator('[data-support-form="compose"] [name=text]').fill('Déjà saisi. Le bouton reste gris après relecture.');
+  await click('[data-support-form="compose"] [type=submit]');
+  await page.getByText('Déjà saisi. Le bouton reste gris après relecture.',{exact:true}).waitFor();
+  await page.getByText('Transcription originale',{exact:true}).waitFor();
+  check('Voice survives navigation, retries on failure, preserves the original and requires explicit sending');
+  await click('[data-support="account"]');await click('[data-support="logout"]');
+  await page.locator('#account-form [name=email]').fill('admin@example.test');
+  await page.locator('#account-form [name=password]').fill(password);
+  await click('#account-form [type=submit]');await page.locator('.bottom-nav').waitFor();
+  await page.locator('[data-support-badge]').waitFor();
+  await click('[data-action="notification-open"]');await click('[data-support="notification"]');
+  await page.getByText('Bouton gris',{exact:true}).waitFor();
+  await page.locator('[data-support-form="reply"] [name=reply]').fill('Merci, je regarde.');
+  await click('[data-support-form="reply"] [type=submit]');await page.getByText('Retour mis à jour.',{exact:true}).waitFor();
+  check('Admin notification opens the summarized feedback and accepts a reply');
+  await click('[data-support="account"]');
+  await page.getByRole('button',{name:'Voir le journal de tester@example.test'}).click();
+  await page.getByText('Consultation administrative · lecture seule',{exact:true}).waitFor();
+  assert.equal(await page.locator('.activity-row').count(),1);
+  assert.equal(await page.locator('[data-action="manual"]').count(),0);
+  await page.locator('.activity-row').click();
+  await page.getByRole('heading',{name:'Détail de l’activité'}).waitFor();
+  assert.equal(await page.locator('#modal input:not([disabled])').count(),0);
+  await page.locator('#modal [data-close]').first().click();
+  await click('[data-action="inspection-view"][data-view="statistiques"]');
+  await page.getByRole('heading',{name:'Statistiques',exact:true}).waitFor();
+  await click('[data-action="inspection-exit"]');await page.locator('.nursing-card').waitFor();
+  assert.ok((await read()).entries.length>1);check('Admin can review another journal and statistics without altering either account');
   assert.deepEqual(errors,[]);check('No unhandled browser errors');
   console.log(JSON.stringify({passed:passed.length,checks:passed,browser:await context.browser().version()},null,2));
-}catch(error){console.log('Last app message:',await page?.locator('#toast').textContent().catch(()=>''));await page?.screenshot({path:path.join(shots,'diagnostic.png'),fullPage:true}).catch(()=>{});throw error;}finally{await context?.close();await rm(profile,{recursive:true,force:true});}
+}catch(error){console.log('Last app message:',await page?.locator('#toast').textContent().catch(()=>''));await page?.screenshot({path:path.join(shots,'diagnostic.png'),fullPage:true}).catch(()=>{});throw error;}finally{await context?.close();await new Promise(resolve=>listener.close(resolve));store.close();await rm(profile,{recursive:true,force:true});}

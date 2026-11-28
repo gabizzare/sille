@@ -1,10 +1,10 @@
-# Architecture — BébéSuivi 1.0
+# Architecture — BébéSuivi
 
 ## Frontières
 
 `domain.js` contient le modèle métier et des fonctions déterministes. Les changements sont appliqués par le dépôt `LocalRepository`. `app.js` n’annonce une sauvegarde qu’après l’événement `complete` de la transaction IndexedDB. Il n’existe aucun chemin qui sauvegarde seulement en mémoire en prétendant avoir réussi.
 
-L’état comporte `schema`, `revision`, `entries`, `active` et `settings`. Les espaces `real` et `demo` sont deux clés indépendantes de l’object store `states`, dans `bebesuivi-local-v1`. L’identité de la base dépend de l’origine du site. Les noms d’object store et la version doivent faire l’objet de migrations lors d’une évolution incompatible.
+L’état comporte `schema`, `revision`, `entries`, `active` et `settings`. Les espaces `real` et `demo` sont deux clés indépendantes par compte de l’object store `states`, dans `bebesuivi-local-v1`. Le navigateur isole la base par origine. Une récupération explicite et transactionnelle peut copier l’ancien journal réel sans compte dans un espace vide. Un marqueur local empêche une seconde attribution.
 
 ## Cohérence et chronos
 
@@ -32,27 +32,24 @@ Les tableaux croisés ne comblent aucune observation. Les effectifs globaux, con
 
 ## Confidentialité et réseau
 
-L’application ne fait que charger ses propres fichiers statiques. Aucune police distante, bibliothèque CDN, analytics ou API distante. Le service worker met seulement les fichiers de l’application en cache. Les exports sont créés localement et téléchargés.
+L’application charge ses fichiers depuis sa propre origine. Le service worker ne met en cache que ces fichiers. Les exports sont créés localement. L’API de la même origine traite les comptes, sessions, journaux, retours et notifications. La synchronisation transmet les activités, dont leur signal d’ambiance indicatif lorsque renseigné, et les réglages du journal. Les coordonnées des lieux habituels et les consentements des capteurs restent locaux.
 
 Les coordonnées des lieux habituels arrondies sont des données sensibles, même arrondies. Elles ne quittent pas cet appareil sauf dans une sauvegarde JSON volontaire. Les événements ne conservent que leur libellé. Il n’y a aucun `watchPosition`.
 
-Le microphone n’utilise pas `MediaRecorder`. Une source Web Audio fournit une amplitude temporaire dans un tableau de travail, ensuite abandonné. Seule une catégorie relative et le timestamp sont conservés. Les pistes sont fermées dans `finally` et la visibilité de la page interrompt la mesure.
+La mesure d’ambiance utilise une amplitude Web Audio temporaire dans un tableau de travail, ensuite abandonné. Seules une catégorie relative et la date de mesure sont conservées. Les pistes sont fermées dans `finally` et la visibilité de la page interrompt la mesure.
+
+La dictée d’un retour est un parcours séparé de la mesure d’ambiance. Elle utilise `MediaRecorder` dans une session liée au compte et indépendante du panneau. Des segments audio autonomes sont conservés en mémoire puis transmis pour transcription après l’arrêt. Les reprises gardent les segments déjà traités. Le moteur de Fiche Technique repris dans `api/feedback-ai.mjs` produit un texte nettoyé et une synthèse. Le texte original et la version relue restent distincts. La saisie seule ne crée aucun retour enregistré et l’envoi est explicite.
+
+Le serveur Node écoute en boucle locale. SQLite stocke les comptes, les journaux, les retours et les notifications. Les mots de passe sont salés et hachés avec scrypt. Les invitations et sessions sont aléatoires, expirables et stockées par empreinte. Les sessions utilisent un cookie HttpOnly et Secure en HTTPS. Les écritures sont réservées à l’origine attendue, les opérations d’administration au rôle administrateur. L’accès hors ligne au journal repose sur la dernière session locale non expirée. Le serveur revalide les permissions quand le réseau revient.
 
 L’application ne chiffre pas IndexedDB ni les exports. Elle repose sur l’isolation du navigateur et sur la protection du compte utilisateur de l’appareil. Une sauvegarde JSON validée remet GPS et microphone à désactivé. Les textes affichés sont échappés avant insertion dans le DOM. Les formules CSV sont neutralisées.
 
-## Évolution vers un partage familial réel
+## Synchronisation et assistance
 
-Cette livraison n’a ni adaptateur distant factice ni indicateur « synchronisé ». Une future synchronisation devra être implémentée et validée avant de l’annoncer.
+Le compte de la session détermine le journal visé par `/api/journal`. Le serveur valide la projection de `journal-data.js` et compare la révision dans une transaction SQLite. Une écriture identique peut être rejouée sans créer une nouvelle révision. Une version divergente est refusée.
 
-Le point d’extension est le dépôt : préserver la sémantique locale immédiate, ajouter un journal transactionnel d’opérations et un adaptateur distant séparé. Les UUID d’événements et `mealId` sont déjà indépendants du navigateur ; `schema`, `revision` et `updatedAt` facilitent la migration, mais ne constituent pas un protocole de synchronisation.
+Le navigateur conserve la dernière révision et sa copie de référence dans IndexedDB. Il rapproche cette référence, le journal local et le dernier journal serveur. Les créations et modifications distinctes sont fusionnées par identifiant d’activité. Une même activité modifiée de deux façons, deux chronos incompatibles ou un chevauchement nouvellement introduit demandent une décision. Une importation ancienne ou une modification hors ligne est synchronisée dès que possible. La démonstration reste indépendante.
 
-À concevoir avant production familiale :
+L’administration consulte explicitement un journal depuis son propre compte. La route de consultation est en lecture seule et écrit les identifiants du lecteur et du compte consulté ainsi que l’horodatage dans `journal_accesses`. Les données consultées restent en mémoire dans cette vue. L’API de transcription reçoit seulement le contenu d’un retour volontaire.
 
-1. Comptes, authentification robuste, invitations explicites, adhésion/révocation d’un foyer et autorisations par enfant.
-2. Contrôles d’accès appliqués **au serveur**, TLS, gestion des secrets et choix documenté du chiffrement et des sauvegardes.
-3. Identifiants d’opération idempotents, outbox locale, versions par événement, suppressions avec tombstones, reprise, résolution des conflits et migration des schémas.
-4. Règles explicites pour deux chronos lancés sur deux appareils hors connexion ; ne pas fusionner silencieusement des sessions concurrentes.
-5. Politique de minimisation, export/suppression, rétention, journal d’accès, sécurité des invitations et tests d’isolation entre familles.
-6. Vérification sur iOS/Android réels, restauration après panne, charge et chiffrement éventuel de bout en bout avec stratégie de récupération.
-
-La synchronisation pourrait recevoir seulement les noms de lieux ; ne pas transférer les centres GPS habituels sans une finalité et un consentement explicites.
+La table `password_reset_tokens` réserve les empreintes, l’expiration et l’usage unique pour un futur parcours de récupération par e-mail. Les liens d’invitation et de renouvellement restent créés par l’administration. L’API publique de réinitialisation et l’envoi d’e-mails n’ont pas été activés.

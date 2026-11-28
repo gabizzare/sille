@@ -1,41 +1,46 @@
 # BébéSuivi — suivi des tétées, des biberons et du sommeil
 
-Application en français pour noter les tétées, les biberons et le sommeil. PWA locale, sans compte, sans serveur de données, sans télémétrie. Les données réelles commencent avec un journal vide. La démonstration dispose de son propre espace de stockage.
+Application en français pour noter les tétées, les biberons et le sommeil. Chaque compte retrouve son journal sur le serveur, avec une copie locale pour la saisie hors ligne. La démonstration reste sur l’appareil. Le serveur gère aussi les invitations, les connexions et les retours volontaires. Il n’y a pas de télémétrie.
 
 ## Lancer sur votre Mac
 
-Décompresser le dossier puis double-cliquer **Lancer-sur-Mac.command**. Le lanceur utilise Node.js s’il est disponible, sinon Python 3, puis ouvre le navigateur. Garder sa fenêtre ouverte pendant l’utilisation du serveur local ; Ctrl + C l’arrête. Si macOS refuse l’ouverture du fichier téléchargé, utiliser l’une des commandes ci-dessous dans un terminal ouvert dans le dossier.
+Décompresser le dossier puis double-cliquer **Lancer-sur-Mac.command**. Le lanceur utilise Node.js et ouvre le navigateur. Garder sa fenêtre ouverte pendant l’utilisation du serveur local. Ctrl + C l’arrête.
 
 ## Lancer depuis un terminal
 
-Installer [Node.js 20 ou plus récent](https://nodejs.org/) si nécessaire. Ouvrir un terminal dans ce dossier, puis :
+Installer [Node.js 22.13 ou plus récent](https://nodejs.org/) si nécessaire. Ouvrir un terminal dans ce dossier et créer le lien du compte administrateur :
 
 ```sh
+npm run invite:admin -- votre-adresse@example.org
 npm start
 ```
 
-Ouvrir **http://127.0.0.1:4173** dans un navigateur récent. Aucune installation de dépendance n’est nécessaire pour utiliser l’application : les fichiers sont directement exécutables. `npm install` sert uniquement à installer l’outil facultatif de tests navigateur.
+Ouvrir le lien d’invitation dans un navigateur récent et choisir son mot de passe. Les connexions suivantes se font sur **http://127.0.0.1:4173**. `npm install` sert uniquement à installer l’outil facultatif de tests navigateur.
 
-Alternative sans Node.js, avec Python 3, depuis le même dossier :
-
-```sh
-python3 -m http.server 4173 --bind 127.0.0.1
-```
-
-Ouvrir la même adresse. Ne pas ouvrir `index.html` par double-clic : le mode `file://` ne permet pas le service worker et peut empêcher le stockage.
-
-L’adresse et le port forment l’identité du stockage. Conserver la même adresse : `localhost` et `127.0.0.1`, deux ports différents ou deux navigateurs disposent de journaux différents.
+L’adresse et le port déterminent quelle copie locale le navigateur ouvre. Lors d’un changement d’appareil, reconnectez-vous à votre compte sur le même site pour retrouver la copie serveur.
 
 ## Installer sur téléphone ou ordinateur
 
-1. Héberger **le contenu de ce dossier** sur un hébergement statique **HTTPS**, idéalement dans un répertoire dédié. Aucun service applicatif ni base distante n’est nécessaire. Les sous-répertoires sont pris en charge.
-2. Ouvrir l’adresse une première fois en ligne. Attendre « Prêt hors connexion ».
+1. Servir l’application en HTTPS avec le serveur Node derrière Caddy ou un proxy équivalent. Créer le compte administrateur et les invitations.
+2. Ouvrir l’invitation une première fois en ligne, choisir un mot de passe et attendre « Prêt hors connexion ».
 3. Sur iPhone/iPad : Safari → Partager → Sur l’écran d’accueil. Sur Android/Chrome ou ordinateur : menu du navigateur → Installer l’application, si cette option est proposée.
 4. Ouvrir l’application installée une première fois et vérifier son journal avant de s’en servir hors connexion.
 
 Le serveur fourni convient au développement local. Une adresse HTTP sur le réseau local, par exemple `http://192.168…`, ne suffit pas pour l’installation PWA et les capteurs sur la plupart des appareils. `127.0.0.1` désigne l’appareil qui ouvre la page : ce n’est pas l’adresse de votre ordinateur depuis un téléphone. Pour un usage sur téléphone, prévoir l’hébergement HTTPS.
 
 L’interface d’installation dépend du système et du navigateur. L’installation physique sur iPhone/Android n’a pas été vérifiée ici ; consulter [le rapport de validation](docs/VALIDATION.md). Le manifeste, ses icônes et le service worker sont fournis.
+
+## Comptes, retours et notifications
+
+Dans Retours → Administration, saisir l’adresse d’une personne, copier son lien d’invitation et le lui transmettre. Le lien est à usage unique et expire après trois jours. La personne choisit son mot de passe à l’activation. L’administration peut générer un nouveau lien pour un mot de passe oublié ou désactiver un compte. La base prévoit un stockage des jetons de récupération, sans demande publique de réinitialisation ni envoi automatique à ce stade.
+
+Dans Retours → Nouveau retour, choisir un type et un écran, puis écrire ou dicter. Fermer le panneau laisse la prise en cours dans la page. « Retour en cours » rouvre le panneau. « Arrêter et transcrire » libère le micro, puis la dictée peut être relue et corrigée avant l’envoi. Une panne de transcription permet de réessayer les segments en échec ou de récupérer le texte déjà transcrit. Une fermeture de page ou une mise en veille peut interrompre la prise.
+
+L’administration retrouve le texte envoyé, l’original, le texte nettoyé et la synthèse, puis peut répondre, modifier le statut ou supprimer le retour. Les notifications dans l’application signalent les nouveaux retours à l’administration et les réponses ou changements de statut à l’auteur.
+
+Le journal est synchronisé par compte. Sur un appareil déjà utilisé avant les comptes, Retours → Mon compte propose de récupérer l’ancien journal dans un espace encore vide, puis de le synchroniser. La connexion initiale, les retours et les notifications nécessitent Internet. Le journal reste utilisable hors ligne sur un appareil déjà connecté. Les changements compatibles sont réunis au retour du réseau. Pour deux changements incompatibles, l’application garde les copies et demande de choisir laquelle conserver.
+
+Depuis Retours → Administration → Voir le journal, l’administrateur consulte le journal synchronisé et ses statistiques pour l’assistance. La consultation se fait en lecture seule dans sa propre session et laisse une trace d’audit. Les coordonnées des lieux habituels et les permissions des capteurs restent sur l’appareil de l’utilisateur. Les données du journal ne sont pas transmises au fournisseur de transcription.
 
 ## Au quotidien
 
@@ -91,16 +96,20 @@ styles.css                 Interface responsive et thèmes
 src/app.js                 Écrans, formulaires, routines et orchestration
 src/domain.js              Chronos, repas, validation, statistiques et export
 src/storage.js             Dépôt IndexedDB, transactions atomiques et onglets
+src/journal-data.js         Format partagé du journal et fusion entre appareils
+src/journal-sync.js         Synchronisation du journal réel avec le serveur
 src/sensors.js             Géolocalisation et amplitude sonore locale
 sw.js                      Cache de l’application pour l’usage hors connexion
 manifest.webmanifest       Identité et installation PWA
 icons/                     SVG source et PNG 180/192/512, dont maskable
-server.mjs                 Serveur local sans dépendance
+src/accounts.js             Connexion et accès au journal hors ligne
+src/feedback*.js            Boîte de retours et session vocale
+server.mjs et api/          Serveur applicatif, comptes, retours, notifications et synthèse
 tests/                     Tests métier et intégration navigateur
 docs/                      Architecture, validation, captures d’écran
 ```
 
-JavaScript natif en modules, HTML et CSS. Ce choix évite une compilation ou des dépendances pour démarrer cette première version et garde l’application intégralement hors connexion. Le moteur et le dépôt sont séparés de l’interface pour permettre leur migration vers une interface React/TypeScript si nécessaire.
+L’application utilise JavaScript natif, HTML, CSS et SQLite via Node.js. Aucun build ni installation de dépendances n’est nécessaire en production.
 
 ## Vérifications reproductibles
 
@@ -111,7 +120,7 @@ npm test
 npm run check
 ```
 
-Tests navigateur facultatifs : démarrer `npm start` dans un premier terminal ; dans un second, depuis ce dossier :
+Les tests navigateur facultatifs démarrent leur propre serveur isolé et simulent OpenAI. Depuis ce dossier :
 
 ```sh
 npm install
@@ -129,7 +138,11 @@ Les tests utilisent un profil temporaire isolé et le suppriment après vérific
 
 ## Déploiement et mises à jour
 
-Servir les fichiers sous HTTPS avec les bons types MIME : `text/javascript` pour `.js`, `application/manifest+json` pour le manifeste. Éviter la mise en cache HTTP de `sw.js`. Le serveur fourni ajoute une politique de sécurité du contenu et n’autorise les capteurs que pour l’origine courante ; reprendre ces en-têtes sur l’hébergement final si possible. Aucune publication n’a été effectuée pour cette livraison de fichiers.
+Configurer un service Node dédié en boucle locale. Définir `SILLE_ORIGIN` à l’origine HTTPS publique, `PORT` à un port libre et `SILLE_DB` à un chemin persistant, protégé par les permissions système et hors des fichiers servis. Voir [.env.example](.env.example). Appliquer les mêmes variables au service et à la commande `invite:admin`. Un compte administrateur suffit. Le service ne crée et n’expédie aucun e-mail.
+
+Sur le VPS Windows, la route modèle [deploy/sille.cdlc.be.caddy](deploy/sille.cdlc.be.caddy) relaie uniquement Sille vers `127.0.0.1:4183`. Node sert les fichiers publics et l’API. Configurer le service et la commande d’invitation avec `SILLE_ORIGIN=https://sille.cdlc.be` et la même base persistante. Préserver l’ancienne route et les fichiers statiques pour un retour arrière, valider la configuration Caddy complète et vérifier les autres sites après activation. Pour sauvegarder la base ouverte, utiliser un outil de sauvegarde SQLite cohérent.
+
+Configurer `SILLE_OPENAI_API_KEY` côté serveur pour la dictée, le nettoyage et la synthèse. La clé est dédiée au service et ne figure pas dans Git. Le texte reste envoyable sans fournisseur et l’interface signale une synthèse indisponible. L’audio est traité en mémoire et n’est pas sauvegardé par BébéSuivi. Le traitement par OpenAI relève de sa propre politique de conservation.
 
 À chaque nouvelle version du code, augmenter `CACHE` dans `sw.js`. Le nouveau service worker attend la fermeture de tous les onglets de l’application avant de remplacer la version précédente ; il ne force pas un rechargement pendant un chrono. Les données IndexedDB restent indépendantes du cache. La première ouverture hors connexion n’est pas possible sans un premier chargement complet en ligne.
 
@@ -139,12 +152,12 @@ Les deux maquettes ont guidé la palette lavande, les cartes pastel, le cadran d
 
 ## Limites et prochaines étapes
 
-- Pas de synchronisation familiale, compte, chiffrement applicatif du stockage local, serveur ou sauvegarde automatique distante. Ne pas ouvrir deux copies sur deux appareils en espérant une fusion.
-- Pas de notifications de fond, widget écran verrouillé, mesure audio continue ou mesure du volume au sein.
+- La synchronisation est par compte. Le partage entre différents comptes et le chiffrement applicatif de la copie locale ne sont pas inclus.
+- Les notifications de retours sont visibles dans l’application. Les notifications push, le widget écran verrouillé et la mesure du volume au sein ne sont pas inclus.
 - Pas de suivi des couches, du poids, du tire-lait ou de plusieurs enfants dans cette version.
 - Pas de statistique causale, ajustement sur l’âge ou recommandation médicale. Les tableaux croisés sont descriptifs.
 - L’édition manuelle de durées par sein peut reconstruire des segments consécutifs : si les durées ou l’amplitude sont changées, l’ordre précis des alternances et des pauses initiales n’est pas préservé. Les segments sont conservés si l’on modifie seulement une note ou décale l’activité sans modifier sa durée.
 - Vérifier sur les appareils réels avant un usage régulier : stockage en PWA iOS, installation Android/iOS, verrouillage prolongé, autorisations GPS/micro et gestion de l’espace disque. Ces comportements dépendent du navigateur.
 
 
-Voir [l’architecture et la trajectoire de synchronisation](docs/ARCHITECTURE.md). Documentation technique consultée : [IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API), [installation PWA](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable), [autorisation microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+Voir [l’architecture](docs/ARCHITECTURE.md). Documentation technique consultée : [IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API), [installation PWA](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable), [autorisation microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
